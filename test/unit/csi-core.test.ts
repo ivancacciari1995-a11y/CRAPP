@@ -5,11 +5,14 @@
 import assert from "node:assert/strict";
 import {
   CSI_COPPA_PROJECT_ID,
+  CSI_STAGIONE_INIZIO,
+  NOME_OSCURATO,
+  finestreCalendario,
   isNostraSquadra,
   matchDaPartitaCsi,
   parseClassifica,
   parseFormazioni,
-  parseInfoPartita,
+  nomiDaRosa,
   raggruppaPerStagione,
   stagioneDaPartite,
   stagioneDi,
@@ -17,11 +20,10 @@ import {
   partiteDaEventi,
   partiteFormatoSospetto,
   partiteGiocate,
+  unisciEventi,
   urlClassifica,
+  urlPartita,
   urlPartite,
-  urlPartitaFormazioni,
-  urlPartitaInfo,
-  urlPartitaPrecedenti,
 } from "@/lib/csi-core";
 
 const htmlClassifica = `
@@ -37,7 +39,7 @@ const htmlClassifica = `
   <tr class="align-middle">
     <!-- Posizione --><td>4</td>
     <td class="d-flex"><img src="images/teams/logos/CRAP_Volley_3359.jpg" alt="">
-      <a href="team_details.php?team_id=3359">C.R.A.P. Volley                    </a></td>
+      <a href="team.php?team_id=3878">C.R.A.P. Volley                    </a></td>
     <td><b>30</b></td><td>16</td><td>10</td><td>6</td><td>3</td><td>3</td><td>36</td><td>28</td><td>8</td>
     <td>1427</td><td>1329</td><td>98</td><td>0.56</td><td>1.07</td>
     <td><svg viewBox="0 0 16 16"><path d="M16 8A8"/></svg></td>
@@ -66,7 +68,7 @@ const htmlCoppa = `
   <tr><th>Pos</th><th>Squadra</th></tr>
   <tr><td>1</td><td><a href="team_details.php?team_id=2">Set in the City</a></td>
       <td><b>7</b></td><td>3</td><td>2</td><td>1</td><td>0</td><td>0</td><td>8</td><td>4</td></tr>
-  <tr><td>2</td><td><a href="team_details.php?team_id=3359">C.R.A.P. Volley</a></td>
+  <tr><td>2</td><td><a href="team.php?team_id=3878">C.R.A.P. Volley</a></td>
       <td><b>6</b></td><td>3</td><td>2</td><td>1</td><td>0</td><td>0</td><td>8</td><td>5</td></tr>
 </table>`;
 const righeCoppa = parseClassifica(htmlCoppa);
@@ -90,8 +92,9 @@ const eventi = [
     project: "PVM - Campionato Open Misto Eccellenza",
     group: "Girone B",
     match_number: "5/XEB",
-    referees: "",
-    link: "https://livescore.csibologna.it/match_details.php?id=1",
+    referees:
+      '<p><b>1° Arbitro</b> <a href="https://livescore.csibologna.it/person.php?id=7">Baldacci&nbsp;Fabrizio</a></p>',
+    link: "https://livescore.csibologna.it/game.php?id=1",
   },
   {
     id: 2,
@@ -123,7 +126,8 @@ assert.equal(
 );
 assert.equal(casa.girone, "Girone B");
 assert.equal(casa.numeroGara, "5/XEB");
-assert.equal(casa.link, "https://livescore.csibologna.it/match_details.php?id=1");
+assert.equal(casa.link, "https://livescore.csibologna.it/game.php?id=1");
+assert.equal(casa.arbitro, "Baldacci Fabrizio", "solo il nome, senza etichetta né markup");
 
 const trasferta = partite.find((p) => p.id === "2")!;
 assert.deepEqual(
@@ -135,6 +139,35 @@ assert.deepEqual(trasferta.parziali[0], [21, 25], "anche i parziali");
 
 assert.equal(partiteGiocate(partite).length, 2);
 assert.deepEqual(partiteDaEventi("non è un array"), [], "risposta inattesa: nessun crash");
+assert.equal(
+  partiteDaEventi([eventi[0], eventi[0]]).length,
+  1,
+  "una gara a cavallo di due finestre non si conta due volte",
+);
+
+// --- calendario a finestre: il portale accetta al massimo 45 giorni per richiesta -----------
+const finestre = finestreCalendario(2026);
+assert.equal(CSI_STAGIONE_INIZIO, 2026);
+assert.equal(finestre.length, 9);
+assert.deepEqual(finestre[0], { start: "2026-08-01", end: "2026-09-15" });
+assert.deepEqual(finestre.at(-1), { start: "2027-07-27", end: "2027-08-01" });
+for (const [i, f] of finestre.entries()) {
+  const giorni = (Date.parse(f.end) - Date.parse(f.start)) / 86_400_000;
+  assert.ok(giorni > 0 && giorni <= 45, `finestra ${i}: ${giorni} giorni`);
+  if (i > 0)
+    assert.equal(f.start, finestre[i - 1]!.end, "consecutive, senza buchi né sovrapposizioni");
+}
+assert.equal(
+  urlPartite("2026-11-01", "2026-12-01", 3878),
+  "https://livescore.csibologna.it/assets/json/getEventsByTeamMonth.php?team_id=3878&start=2026-11-01&end=2026-12-01",
+);
+assert.deepEqual(unisciEventi([[1], [2, 3], []]), [1, 2, 3]);
+assert.equal(unisciEventi([[1], { error: "Intervallo non valido" }]), null, "una finestra rotta");
+assert.equal(
+  partiteFormatoSospetto(unisciEventi([[1], "html"]), []),
+  true,
+  "finestra non array: formato sospetto",
+);
 
 // --- matchDaPartitaCsi: i campi leggeri (logo, girone, n° gara, arbitro, link) arrivano
 // fino alla forma usata nelle liste risultati, non solo nel tipo interno --------------------
@@ -150,8 +183,8 @@ assert.deepEqual(matchDaPartitaCsi(casa), {
   campo: "Sabin Piccolo",
   girone: "Girone B",
   numeroGara: "5/XEB",
-  arbitro: "",
-  link: "https://livescore.csibologna.it/match_details.php?id=1",
+  arbitro: "Baldacci Fabrizio",
+  link: "https://livescore.csibologna.it/game.php?id=1",
 });
 
 // --- partiteFormatoSospetto: distingue "nessuna gara ancora" da "formato rotto" -------------
@@ -182,66 +215,46 @@ assert.equal(
   "eventi presenti ma con campi rinominati: nessuno riconosciuto, sospetto fondato",
 );
 
-// --- parseInfoPartita: giornata e nota libera da match-main.php -----------------------------
-const htmlMatchMain = `
-<div>
-  <small><small class="d-block">2<sup>a</sup> Giornata</small></small>
-  <div class="pt-3 border-top text-center">
-    Impianto: <a href="field_details.php?id=400">Sabin Piccolo</a>
-    <div class="text-start"><span>Pubblico non ammesso</span></div>
-  </div>
-</div>`;
-assert.deepEqual(parseInfoPartita(htmlMatchMain), {
-  giornata: "2ª Giornata",
-  nota: "Pubblico non ammesso",
-});
-assert.deepEqual(
-  parseInfoPartita("<p>pagina cambiata</p>"),
-  { giornata: "", nota: "" },
-  "portale cambiato: nessun crash, campi vuoti",
-);
-
 // --- parseFormazioni: titolari/panchina/staff di entrambe le squadre, noi riconosciuti
 // tramite isNostraSquadra() e non un ordine fisso ------------------------------------------
+const persona = (numero: string, id: number, nome: string, ruolo: string) => `
+    <li class="list-group-item">
+      <div class="d-flex align-items-center">
+        ${numero ? `<div class="flex-shrink-0 me-2"><span class="badge bg-primary rounded-pill fs-6" aria-label="Numero di maglia">${numero}</span></div>` : ""}
+        <div class="flex-grow-1 ms-2">
+          <strong><a href="person.php?id=${id}">${nome}</a></strong>
+          <div class="small">${ruolo}</div>
+        </div>
+      </div>
+    </li>`;
+const divisore = (testo: string) =>
+  `<li class="list-group-item bg-light text-center"><strong>${testo}</strong></li>`;
+const oscurato = "<i>VnE2Vlgwd</i><i>&nbsp;T1pwVkYyQ</i>";
 const htmlFormazioni = `
+<header><nav><ul class="list-group"><li class="list-group-item">Menu fuori dalla sezione</li></ul></nav></header>
+<section id="match-players" class="live-game-panel">
 <!-- SQUADRA CASA -->
 <div class="col-12 col-md-6 mt-4">
-  <strong><a href="team_details.php?team_id=3359">C.R.A.P. Volley</a></strong>
+  <strong><a href="team.php?team_id=3878">C.R.A.P. Volley</a></strong>
   <ul class="list-group mt-2">
-    <li class="list-group-item">
-      <span class="fa-layers-text" data-fa-transform="shrink-8">73</span>
-      <strong><a href="person_details.php?id=1">Bologna Mattias</a></strong>
-      <div class="small"></div>
-    </li>
-    <li class="list-group-item">
-      <span class="fa-layers-text" data-fa-transform="shrink-8">11</span>
-      <strong><a href="person_details.php?id=2">Chilese Silvia</a></strong>
-      <div class="small">Libero</div>
-    </li>
-    <li class="list-group-item bg-light"><strong>A DISPOSIZIONE</strong></li>
-    <li class="list-group-item">
-      <span class="fa-layers-text" data-fa-transform="shrink-8">14</span>
-      <strong><a href="person_details.php?id=3">Di Castelnuovo Carlo</a></strong>
-      <div class="small"></div>
-    </li>
-    <li class="list-group-item bg-light"><strong>STAFF</strong></li>
-    <li class="list-group-item">
-      <strong><a href="person_details.php?id=4">Ricci Iacopo</a></strong>
-      <div class="small">Allenatore</div>
-    </li>
+    ${persona("73", 1, "Bologna&nbsp;Mattias", "Centrale")}
+    ${persona("11", 2, "Chilese&nbsp;Silvia", "Libero")}
+    ${persona("21", 9, oscurato, "Palleggiatore")}
+    ${divisore("A DISPOSIZIONE")}
+    ${persona("14", 3, "Di Castelnuovo&nbsp;Carlo", "")}
+    ${divisore("STAFF")}
+    ${persona("", 4, "Ricci&nbsp;Iacopo", "Allenatore")}
   </ul>
 </div>
 <!-- SQUADRA OSPITE -->
 <div class="col-12 col-md-6 mt-4">
-  <strong><a href="team_details.php?team_id=3357">AMCM</a></strong>
+  <strong><a href="team.php?team_id=3904">AMCM</a></strong>
   <ul class="list-group mt-2">
-    <li class="list-group-item">
-      <span class="fa-layers-text" data-fa-transform="shrink-8">7</span>
-      <strong><a href="person_details.php?id=5">Rossi Anna</a></strong>
-      <div class="small"></div>
-    </li>
+    ${persona("7", 5, "Rossi&nbsp;Anna", "")}
   </ul>
-</div>`;
+</div>
+</section>
+<section id="match-map"><ul class="list-group"><li class="list-group-item">Mappa fuori dalla sezione</li></ul></section>`;
 const formazioni = parseFormazioni(htmlFormazioni)!;
 assert.equal(formazioni.noi.squadra, "C.R.A.P. Volley");
 assert.equal(
@@ -250,15 +263,49 @@ assert.equal(
   "riconosciuta come avversario anche da seconda posizione",
 );
 assert.deepEqual(formazioni.noi.titolari, [
-  { numero: "73", nome: "Bologna Mattias", ruolo: "" },
+  { numero: "73", nome: "Bologna Mattias", ruolo: "Centrale" },
   { numero: "11", nome: "Chilese Silvia", ruolo: "Libero" },
+  { numero: "21", nome: "", ruolo: "Palleggiatore" },
 ]);
+assert.equal(
+  formazioni.noi.titolari[2]!.nome,
+  "",
+  "nome oscurato dal portale: vuoto, non illeggibile",
+);
 assert.deepEqual(formazioni.noi.panchina, [
   { numero: "14", nome: "Di Castelnuovo Carlo", ruolo: "" },
 ]);
 assert.deepEqual(formazioni.noi.staff, [{ nome: "Ricci Iacopo", ruolo: "Allenatore" }]);
 assert.equal(formazioni.avversario.titolari.length, 1);
+assert.equal(
+  formazioni.avversario.panchina.length,
+  0,
+  "niente dalle sezioni fuori da match-players",
+);
 assert.deepEqual(parseFormazioni("<p>pagina cambiata</p>"), null, "portale cambiato: nessun crash");
+assert.equal(
+  parseFormazioni(htmlFormazioni.replace(/<li class="list-group-item">\s*<div[\s\S]*?<\/li>/g, "")),
+  null,
+  "gara non ancora schierata: nomi delle squadre ma nessun giocatore",
+);
+
+// --- nomiDaRosa: il nome oscurato si ricava dalla nostra rosa col numero di maglia -----------
+const rosaProva = [
+  { numero: 21, nome: "Mattia", cognome: "Catalano" },
+  { numero: 73, nome: "Mattias", cognome: "Bologna" },
+];
+const completata = nomiDaRosa(formazioni.noi, rosaProva);
+assert.equal(completata.titolari[2]!.nome, "Catalano Mattia", "numero 21 → giocatore in rosa");
+assert.equal(completata.titolari[0]!.nome, "Bologna Mattias", "i nomi del portale non si toccano");
+assert.equal(formazioni.noi.titolari[2]!.nome, "", "l'originale non viene modificato");
+assert.equal(
+  nomiDaRosa(formazioni.noi, [...rosaProva, { numero: 21, nome: "Altro", cognome: "Doppio" }])
+    .titolari[2]!.nome,
+  "",
+  "due giocatori con lo stesso numero: non si indovina",
+);
+assert.equal(nomiDaRosa(formazioni.noi, []).titolari[2]!.nome, "", "numero assente in rosa");
+assert.equal(NOME_OSCURATO, "Nome non disponibile");
 assert.deepEqual(
   parseFormazioni(htmlFormazioni.replace("C.R.A.P. Volley", "Un'altra squadra")),
   null,
@@ -267,13 +314,15 @@ assert.deepEqual(
 
 // --- parsePrecedenti: storico scontri diretti e probabilità di vittoria da match-stats.php --
 const htmlPrecedenti = `
+<div>Squadra casa fuori sezione <a href="team.php?team_id=1">Altra</a></div>
+<section id="match-stats">
 <div class="col-12 col-md-6 my-3">Squadra casa
-  <strong><a href="team_details.php?team_id=3359">C.R.A.P. Volley</a></strong>
+  <strong><a href="team.php?team_id=3878">C.R.A.P. Volley</a></strong>
 </div>
 <div class="col-12 col-md-6 my-3">Squadra ospite
-  <strong><a href="team_details.php?team_id=3357">AMCM</a></strong>
+  <strong><a href="team.php?team_id=3904">AMCM</a></strong>
 </div>
-<div><span class="text-muted">Precedenti:</span> <b><a href="#">5</a></b></div>
+<div><span class="text-muted">Precedenti:</span> <b><a href="#" data-bs-toggle="modal">5</a></b></div>
 <div class="d-flex justify-content-between pt-2 px-5">
   <div><b>3</b></div>
   <div class="">vittorie</div>
@@ -290,7 +339,9 @@ const htmlPrecedenti = `
   <div><b>1</b></div>
 </div>
 <div class="progress-bar bg-success" style="width: 56.97%;">56.97%</div>
-<div class="progress-bar bg-danger" style="width: 43.03%;">43.03%</div>`;
+<div class="progress-bar bg-danger" style="width: 43.03%;">43.03%</div>
+</section>
+<section id="match-overview"><div class="progress-bar" style="width: 10%;">fuori sezione</div></section>`;
 assert.deepEqual(parsePrecedenti(htmlPrecedenti), {
   totale: 5,
   vinteNoi: 3,
@@ -316,27 +367,25 @@ assert.deepEqual(
 );
 assert.equal(parsePrecedenti("<p>pagina cambiata</p>"), null, "portale cambiato: nessun crash");
 
-// --- URL dei nuovi endpoint per-partita ------------------------------------------------------
+// --- URL del portale ----------------------------------------------------------------------
+assert.equal(urlPartita("45769"), "https://livescore.csibologna.it/game.php?id=45769");
 assert.equal(
-  urlPartitaInfo("33694"),
-  "https://livescore.csibologna.it/components/match-main.php?match_id=33694",
-);
-assert.equal(
-  urlPartitaFormazioni("33694"),
-  "https://livescore.csibologna.it/components/match-players.php?match_id=33694",
-);
-assert.equal(
-  urlPartitaPrecedenti("33694"),
-  "https://livescore.csibologna.it/components/match-stats.php?match_id=33694",
+  urlClassifica(933),
+  "https://livescore.csibologna.it/assets/json/getProjectSheetSection.php?project_id=933&section=ranking",
 );
 
 if (process.env["CSI_LIVE"]) {
-  const [html, htmlCoppa, json] = await Promise.all([
+  const [html, htmlCoppa, ...jsonFinestre] = await Promise.all([
     fetch(urlClassifica()).then((r) => r.text()),
     CSI_COPPA_PROJECT_ID === null
       ? Promise.resolve("")
       : fetch(urlClassifica(CSI_COPPA_PROJECT_ID)).then((r) => r.text()),
-    fetch(urlPartite()).then((r) => r.json()),
+    ...finestreCalendario().map((f) =>
+      fetch(urlPartite(f.start, f.end)).then((r) => {
+        assert.equal(r.status, 200, `calendario ${f.start}: HTTP ${r.status}`);
+        return r.json();
+      }),
+    ),
   ]);
   const live = parseClassifica(html);
   const nostra = live.find((r) => isNostraSquadra(r.squadra));
@@ -349,9 +398,12 @@ if (process.env["CSI_LIVE"]) {
       "la nostra squadra è nel girone di Coppa",
     );
   }
-  const livePartite = partiteDaEventi(json);
+  const eventiLive = unisciEventi(jsonFinestre);
+  assert.ok(eventiLive, "tutte le finestre del calendario sono array");
+  const livePartite = partiteDaEventi(eventiLive);
   const liveGiocate = partiteGiocate(livePartite);
   assert.ok(livePartite.length > 0, "calendario presente"); // liveGiocate può essere vuoto a inizio stagione
+  assert.equal(partiteFormatoSospetto(eventiLive, livePartite), false);
   assert.ok(
     liveGiocate.every((p) => p.link.startsWith("https://")),
     "ogni partita ha un referto",
@@ -362,20 +414,16 @@ if (process.env["CSI_LIVE"]) {
     console.log(`live: ${live.length} squadre, ${livePartite.length} partite, nessuna giocata`);
   } else {
     const primaGiocata = liveGiocate[0]!;
-    const [liveMain, livePlayers, liveStats] = await Promise.all([
-      fetch(urlPartitaInfo(primaGiocata.id)).then((r) => r.text()),
-      fetch(urlPartitaFormazioni(primaGiocata.id)).then((r) => r.text()),
-      fetch(urlPartitaPrecedenti(primaGiocata.id)).then((r) => r.text()),
-    ]);
-    const liveFormazioni = parseFormazioni(livePlayers);
+    const pagina = await fetch(urlPartita(primaGiocata.id)).then((r) => r.text());
+    const liveFormazioni = parseFormazioni(pagina);
     assert.ok(liveFormazioni, "formazioni riconosciute per una gara già giocata");
     assert.ok(isNostraSquadra(liveFormazioni!.noi.squadra));
-    const livePrecedenti = parsePrecedenti(liveStats);
+    assert.ok(liveFormazioni!.noi.titolari.length > 0, "almeno un titolare");
+    const livePrecedenti = parsePrecedenti(pagina);
     assert.ok(livePrecedenti, "precedenti riconosciuti");
     console.log(
-      `live: ${live.length} squadre, ${livePartite.length} partite, noi ${nostra.pos}°, ` +
-        `${parseInfoPartita(liveMain).giornata || "(senza giornata)"}, ` +
-        `formazione ${liveFormazioni!.noi.titolari.length} titolari`,
+      `live: ${live.length} squadre, ${livePartite.length} partite (${liveGiocate.length} giocate), ` +
+        `noi ${nostra.pos}°, formazione ${liveFormazioni!.noi.titolari.length} titolari`,
     );
   }
 }

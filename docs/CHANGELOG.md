@@ -13,6 +13,24 @@ versioni `0.y.z` erano pre-release.
 
 ## [Non rilasciato]
 
+## [1.6.4] - 2026-12-15
+
+Collegamento CSI ripristinato dopo il rifacimento del portale Livescore. Nessuna migration.
+
+### Corretto
+
+- Classifica, gare, risultati e obiettivi sulle vittorie tornano a leggere i dati ufficiali del
+  CSI (il portale è stato rifatto il 15/12/2026 e i vecchi indirizzi non rispondevano più). Il
+  calendario si legge ora a finestre di 45 giorni (9 richieste server-side ogni 6 ore, cache
+  invariata) e il dettaglio gara da una sola pagina invece di tre.
+
+### Modificato
+
+- Dettaglio gara CSI: «giornata» e nota «pubblico ammesso» non sono più mostrate (il portale non
+  le pubblica più). L'arbitro compare con il solo nome.
+- Formazioni CSI: quando il portale oscura il nome di un nostro giocatore l'app mostra quello
+  della rosa, abbinato dal numero di maglia; per gli avversari resta «Nome non disponibile».
+
 ## [1.6.3] - 2026-11-16
 
 Soglie di badge e obiettivi ricalibrate e calcoli spostati in `src/lib/`. Nessuna migration.

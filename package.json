@@ -1,6 +1,6 @@
 {
   "name": "crapp",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "private": true,
   "sideEffects": false,
   "type": "module",

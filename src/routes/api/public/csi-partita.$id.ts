@@ -1,11 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
   parseFormazioni,
-  parseInfoPartita,
   parsePrecedenti,
-  urlPartitaFormazioni,
-  urlPartitaInfo,
-  urlPartitaPrecedenti,
+  urlPartita,
   type DettaglioPartitaCsi,
 } from "@/lib/csi-core";
 
@@ -28,15 +25,11 @@ async function scarica(url: string): Promise<string> {
 }
 
 async function leggiDettaglioPartita(matchId: string): Promise<DettaglioPartitaCsi> {
-  const [main, players, stats] = await Promise.all([
-    scarica(urlPartitaInfo(matchId)),
-    scarica(urlPartitaFormazioni(matchId)),
-    scarica(urlPartitaPrecedenti(matchId)),
-  ]);
+  // Una sola pagina contiene formazioni e scontri diretti.
+  const pagina = await scarica(urlPartita(matchId));
   return {
-    ...parseInfoPartita(main),
-    formazioni: parseFormazioni(players),
-    precedenti: parsePrecedenti(stats),
+    formazioni: parseFormazioni(pagina),
+    precedenti: parsePrecedenti(pagina),
   };
 }
 

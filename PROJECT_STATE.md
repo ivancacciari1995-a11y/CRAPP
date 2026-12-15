@@ -1,6 +1,6 @@
 # Project State
 
-Ultimo aggiornamento: 02/11/2026
+Ultimo aggiornamento: 15/12/2026
 
 Questo file dice **a che punto siamo ora**. Le funzionalità stanno in
 [docs/ROADMAP.md](docs/ROADMAP.md), i rilasci in [docs/CHANGELOG.md](docs/CHANGELOG.md), lo
@@ -9,7 +9,9 @@ schema in [docs/DATABASE.md](docs/DATABASE.md), le procedure in
 
 ## Stato generale
 
-- **Versione:** 1.6.3: soglie di badge e obiettivi ricalibrate su ~71 eventi a stagione,
+- **Versione:** 1.6.4: collegamento CSI ripristinato dopo il rifacimento del portale Livescore
+  (nuovi endpoint, calendario a finestre, dettaglio gara da `game.php`), senza migration. La
+  1.6.3: soglie di badge e obiettivi ricalibrate su ~71 eventi a stagione,
   senza migration. La 1.6.2 su `main`: layout corretto sugli schermi stretti (360-402 px) e
   Ace, Attacchi, Muri e Punti dai + dello scout in Squadra e Profilo, senza migration. La 1.6.1
   (tag `v1.6.1`): risultati dello scout leggibili nella pagina partita, classifica cacche

@@ -3,7 +3,13 @@ import { ExternalLink, ShieldAlert, Users2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Card } from "@/components/crapp/ui-bits";
 import { useCsiPartita } from "@/lib/csi-partita";
-import type { FormazioneSquadra, PrecedentiCsi } from "@/lib/csi-core";
+import { inRosa, useGiocatoriSquadra } from "@/lib/giocatori-squadra";
+import {
+  NOME_OSCURATO,
+  nomiDaRosa,
+  type FormazioneSquadra,
+  type PrecedentiCsi,
+} from "@/lib/csi-core";
 
 /** Logo squadra dal portale CSI: nascosto invece che rotto se l'immagine non carica. */
 export function LogoSquadra({
@@ -77,7 +83,9 @@ function ListaFormazione({ squadra }: { squadra: FormazioneSquadra }) {
             <span className="w-6 shrink-0 text-center font-display text-[13px] text-accent">
               {g.numero}
             </span>
-            <span className="min-w-0 flex-1 truncate">{g.nome}</span>
+            <span className={cn("min-w-0 flex-1 truncate", !g.nome && "text-muted-foreground")}>
+              {g.nome || NOME_OSCURATO}
+            </span>
             {g.ruolo ? <span className="text-[13px] text-muted-foreground">{g.ruolo}</span> : null}
           </div>
         ))}
@@ -91,7 +99,7 @@ function ListaFormazione({ squadra }: { squadra: FormazioneSquadra }) {
             {squadra.panchina.map((g, i) => (
               <div key={i} className="flex items-center gap-2 text-[13px] text-muted-foreground">
                 <span className="w-6 shrink-0 text-center">{g.numero}</span>
-                <span className="min-w-0 flex-1 truncate">{g.nome}</span>
+                <span className="min-w-0 flex-1 truncate">{g.nome || NOME_OSCURATO}</span>
               </div>
             ))}
           </div>
@@ -101,7 +109,7 @@ function ListaFormazione({ squadra }: { squadra: FormazioneSquadra }) {
         <div className="mt-3 space-y-0.5 text-[13px] text-muted-foreground">
           {squadra.staff.map((s, i) => (
             <div key={i}>
-              {s.nome} · {s.ruolo}
+              {s.nome || NOME_OSCURATO} · {s.ruolo}
             </div>
           ))}
         </div>
@@ -246,6 +254,9 @@ export function DettaglioCsiEsteso({
   avversario: string;
 }) {
   const { data, isLoading } = useCsiPartita(matchId);
+  // Righe grezze (nome e cognome separati): `useAnagraficaRosa()` ha già il nome completo.
+  const { righe } = useGiocatoriSquadra();
+  const rosa = righe.filter(inRosa);
 
   if (isLoading) {
     return (
@@ -256,18 +267,13 @@ export function DettaglioCsiEsteso({
 
   return (
     <div className="space-y-4">
-      {data.giornata || data.nota ? (
-        <p className="text-[13px] text-muted-foreground">
-          {[data.giornata, data.nota].filter(Boolean).join(" · ")}
-        </p>
-      ) : null}
       {data.formazioni ? (
         <Card>
           <div className="mb-3 flex items-center gap-2 text-[15px] font-bold">
             <Users2 className="h-4 w-4 text-accent" /> Formazioni
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <ListaFormazione squadra={data.formazioni.noi} />
+            <ListaFormazione squadra={nomiDaRosa(data.formazioni.noi, rosa)} />
             <ListaFormazione squadra={data.formazioni.avversario} />
           </div>
         </Card>

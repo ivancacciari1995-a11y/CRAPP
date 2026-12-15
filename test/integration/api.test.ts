@@ -156,10 +156,9 @@ try {
   await provaCsi(
     "GET /api/public/csi-partita/$id con un id davvero inesistente risponde 503, non rompe",
     async () => {
-      // Un match_id inventato fa rispondere 500 a match-stats.php lato CSI (verificato a
-      // mano con curl): non è "gara senza formazioni ancora pubblicate" (quello risponde
-      // 200 con markup vuoto, gestito da parseFormazioni()/parsePrecedenti() → null), è un
-      // vero errore a monte. La route lo tratta come /api/public/csi tratta un CSI giù:
+      // Un id inventato fa rispondere 404 a game.php lato CSI (verificato a mano con curl):
+      // non è "gara senza formazioni ancora pubblicate" (quella ha la pagina, con le sezioni
+      // vuote, gestita da parseFormazioni()/parsePrecedenti() → null), è un vero errore a monte. La route lo tratta come /api/public/csi tratta un CSI giù:
       // 503 pulito, non un crash o un 200 con dati inventati.
       const res = await fetch(url("/api/public/csi-partita/999999999"));
       assert.equal(res.status, 503);

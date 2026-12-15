@@ -3,13 +3,19 @@ import type { RigaClassifica } from "./crapp-data";
 /**
  * Lettura dei dati ufficiali dal portale Livescore CSI Bologna.
  * Non esiste un'API documentata: usiamo gli stessi endpoint che il sito chiama
- * via ajax. Nessuna autenticazione, ma nessuna garanzia di stabilità: ogni
- * funzione qui deve fallire in modo pulito (array vuoto), mai lanciare.
+ * via ajax (e la pagina pubblica della gara). Nessuna autenticazione, ma nessuna garanzia
+ * di stabilità: ogni funzione qui deve fallire in modo pulito (array vuoto), mai lanciare.
  */
 
 export const CSI_BASE = "https://livescore.csibologna.it";
 /** Campionato Open Misto Eccellenza 2026/27. Cambia a ogni stagione. */
 export const CSI_PROJECT_ID = 933;
+/**
+ * Anno in cui inizia la stagione di `CSI_TEAM_ID` (2026 = 2026/27). Il calendario del portale
+ * si legge a finestre di date: servono per sapere quali (vedi `finestreCalendario()`).
+ * Cambia a ogni stagione insieme agli id.
+ */
+export const CSI_STAGIONE_INIZIO = 2026;
 /**
  * Coppa CSI della stagione in corso, `null` se la squadra non è iscritta (nel 2026/27 non c'è).
  * Stesso formato di tabella del campionato (girone all'italiana), solo con meno squadre:
@@ -59,19 +65,40 @@ export function raggruppaPerStagione<T extends { data: string }>(
   return gruppi;
 }
 
+/** Classifica di tutti i gironi del campionato/coppa: tabelle HTML pronte (sezione "ranking"). */
 export const urlClassifica = (projectId = CSI_PROJECT_ID) =>
-  `${CSI_BASE}/components/project-sheets.php?project_id=${projectId}`;
-export const urlPartite = (teamId = CSI_TEAM_ID) =>
-  `${CSI_BASE}/assets/json/getEventsByTeamId.php?team_id=${teamId}`;
-/** Info generali della gara (giornata, pubblico ammesso). */
-export const urlPartitaInfo = (matchId: string) =>
-  `${CSI_BASE}/components/match-main.php?match_id=${matchId}`;
-/** Formazioni titolari/panchina/staff di entrambe le squadre. */
-export const urlPartitaFormazioni = (matchId: string) =>
-  `${CSI_BASE}/components/match-players.php?match_id=${matchId}`;
-/** Storico scontri diretti e probabilità di vittoria calcolata dal CSI. */
-export const urlPartitaPrecedenti = (matchId: string) =>
-  `${CSI_BASE}/components/match-stats.php?match_id=${matchId}`;
+  `${CSI_BASE}/assets/json/getProjectSheetSection.php?project_id=${projectId}&section=ranking`;
+
+/** Lunghezza massima di un intervallo del calendario: oltre, il portale risponde 400. */
+const GIORNI_FINESTRA = 45;
+const GIORNO_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Il calendario della squadra si legge a intervalli di date e il portale ne accetta al massimo
+ * 45 giorni: la stagione (1° agosto → 1° agosto dell'anno dopo) si divide in finestre
+ * consecutive, `end` escluso. Sono 9 richieste, tutte server-side e coperte dalla cache.
+ */
+export function finestreCalendario(
+  annoInizio = CSI_STAGIONE_INIZIO,
+): Array<{ start: string; end: string }> {
+  const fine = Date.UTC(annoInizio + 1, 7, 1);
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const finestre: Array<{ start: string; end: string }> = [];
+  for (let da = Date.UTC(annoInizio, 7, 1); da < fine; da += GIORNI_FINESTRA * GIORNO_MS) {
+    finestre.push({ start: iso(da), end: iso(Math.min(da + GIORNI_FINESTRA * GIORNO_MS, fine)) });
+  }
+  return finestre;
+}
+
+export const urlPartite = (start: string, end: string, teamId = CSI_TEAM_ID) =>
+  `${CSI_BASE}/assets/json/getEventsByTeamMonth.php?team_id=${teamId}&start=${start}&end=${end}`;
+
+/**
+ * Pagina pubblica della gara (server-side, senza JS): contiene formazioni di entrambe le
+ * squadre, storico scontri diretti e probabilità di vittoria. È anche il referto ufficiale.
+ */
+export const urlPartita = (matchId: string) =>
+  `${CSI_BASE}/game.php?id=${encodeURIComponent(matchId)}`;
 
 export type PartitaCsi = {
   id: string;
@@ -92,12 +119,17 @@ export type PartitaCsi = {
   /** Es. "5/XEB". */
   numeroGara: string;
   arbitro: string;
-  /** Referto ufficiale su livescore.csibologna.it. */
+  /** Pagina della gara (referto ufficiale) su livescore.csibologna.it. */
   link: string;
 };
 
+/**
+ * `nome` è vuoto quando il portale lo oscura (nomi illeggibili al posto di cognome e nome):
+ * lo si mostra come `NOME_OSCURATO`, o lo si ricava dalla rosa con `nomiDaRosa()`.
+ */
 export type GiocatoreFormazione = { numero: string; nome: string; ruolo: string };
 export type StaffFormazione = { nome: string; ruolo: string };
+export const NOME_OSCURATO = "Nome non disponibile";
 export type FormazioneSquadra = {
   squadra: string;
   titolari: GiocatoreFormazione[];
@@ -119,13 +151,6 @@ export type PrecedentiCsi = {
 };
 
 export type DettaglioPartitaCsi = {
-  /** Es. "2ª Giornata", vuoto se non trovata (fase a eliminazione, coppa...). */
-  giornata: string;
-  /**
-   * Testo libero del CSI sotto l'impianto: a volte "Pubblico non ammesso", a volte il nome
-   * della palestra o altro — non ha un formato fisso, va mostrato così com'è. Vuoto se assente.
-   */
-  nota: string;
   /** null se il referto non ha ancora le formazioni (partita non ancora giocata/schierata). */
   formazioni: { noi: FormazioneSquadra; avversario: FormazioneSquadra } | null;
   /** null solo se il formato non è riconosciuto; con 0 precedenti i campi restano a 0. */
@@ -234,10 +259,30 @@ function parziali(partials: string | undefined): Array<[number, number]> {
   ]);
 }
 
-/** Converte gli eventi di `getEventsByTeamId.php` nel formato usato dall'app. */
+/**
+ * Arbitri dal markup `<p><b>1° Arbitro</b> <a>Cognome Nome</a></p>`: solo i nomi, separati da
+ * virgola (l'etichetta del ruolo nell'interfaccia c'è già: «Arbitro: …»).
+ */
+function arbitri(html: string | undefined): string {
+  const nomi = [...(html ?? "").matchAll(/<a[^>]*>([\s\S]*?)<\/a>/gi)]
+    .map((m) => testo(m[1] ?? ""))
+    .filter(Boolean);
+  return nomi.length > 0 ? nomi.join(", ") : testo(html ?? "");
+}
+
+/**
+ * Unisce le risposte delle finestre di `getEventsByTeamMonth.php` in un solo elenco. `null` se
+ * una non è un array (errore o formato cambiato): è il segnale per `partiteFormatoSospetto()`.
+ */
+export function unisciEventi(finestre: readonly unknown[]): unknown[] | null {
+  return finestre.every(Array.isArray) ? finestre.flat() : null;
+}
+
+/** Converte gli eventi di `getEventsByTeamMonth.php` nel formato usato dall'app. */
 export function partiteDaEventi(eventi: unknown): PartitaCsi[] {
   if (!Array.isArray(eventi)) return [];
   const partite: PartitaCsi[] = [];
+  const viste = new Set<string>();
   for (const evento of eventi as EventoCsi[]) {
     const team1 = testo(evento.team1 ?? "");
     const team2 = testo(evento.team2 ?? "");
@@ -249,8 +294,12 @@ export function partiteDaEventi(eventi: unknown): PartitaCsi[] {
 
     const set = punteggio(evento.result);
     const tutti = parziali(evento.partials);
+    const id = String(evento.id ?? `${dataIso}-${team1}-${team2}`);
+    // Le finestre sono consecutive: una gara a cavallo di due può comparire due volte.
+    if (viste.has(id)) continue;
+    viste.add(id);
     partite.push({
-      id: String(evento.id ?? `${dataIso}-${team1}-${team2}`),
+      id,
       data: dataIso,
       ora: (oraIso ?? "").slice(0, 5),
       avversario: casa ? team2 : team1,
@@ -263,7 +312,7 @@ export function partiteDaEventi(eventi: unknown): PartitaCsi[] {
       competizione: testo(evento.project ?? ""),
       girone: testo(evento.group ?? ""),
       numeroGara: testo(evento.match_number ?? ""),
-      arbitro: testo(evento.referees ?? ""),
+      arbitro: arbitri(evento.referees),
       link: evento.link?.trim() ?? "",
     });
   }
@@ -276,7 +325,7 @@ export function partiteGiocate(partite: PartitaCsi[]): PartitaCsi[] {
 }
 
 /**
- * True se il formato di `getEventsByTeamId.php` sembra cambiato: `partiteDaEventi()` fallisce
+ * True se il formato di `getEventsByTeamMonth.php` sembra cambiato: `partiteDaEventi()` fallisce
  * in modo silenzioso (nessun array o campi non riconosciuti), quindi un array vuoto da solo non
  * distingue "il portale CSI ha cambiato formato" da "la squadra non ha ancora gare in
  * programma". Qui invece si confronta con la risposta grezza: se contiene eventi ma nessuno è
@@ -308,64 +357,68 @@ export function matchDaPartitaCsi(p: PartitaCsi) {
   };
 }
 
-/** Estrae giornata e nota libera (pubblico ammesso, dettagli impianto...) da `match-main.php`. */
-export function parseInfoPartita(html: string): { giornata: string; nota: string } {
-  const giornataM = /(\d+)\s*<sup>a<\/sup>\s*Giornata/.exec(html);
-  const notaM = /<div class="text-start"><span>([^<]*)<\/span><\/div>/.exec(html);
-  return {
-    giornata: giornataM ? `${giornataM[1]}ª Giornata` : "",
-    nota: notaM ? testo(notaM[1] ?? "") : "",
-  };
+/** Il pezzo di pagina tra due marcatori `id="…"`, "" se il primo manca (formato cambiato). */
+function sezione(html: string, da: string, a: string): string {
+  const inizio = html.indexOf(da);
+  if (inizio === -1) return "";
+  const fine = html.indexOf(a, inizio + da.length);
+  return html.slice(inizio, fine === -1 ? undefined : fine);
+}
+
+/** Nome di una persona nel referto; vuoto se il portale lo oscura (due `<i>` illeggibili). */
+function nomePersona(html: string): string {
+  return /<i[\s>]/i.test(html) ? "" : testo(html);
 }
 
 /**
- * Una squadra dentro `match-players.php`: una `<ul class="list-group">` di `<li>`, in
+ * Una squadra dentro la sezione formazioni di `game.php`: una `<ul class="list-group">` di `<li>`, in
  * ordine titolari → divisore "A DISPOSIZIONE" → panchina → divisore "STAFF" → staff. I
  * membri dello staff hanno la stessa struttura dei giocatori ma senza numero di maglia.
  */
 function parseBloccoSquadraFormazione(blocco: string): FormazioneSquadra | null {
-  const nomeM = /team_details\.php\?team_id=\d*"[^>]*>([^<]+)<\/a>/.exec(blocco);
+  const nomeM = /team\.php\?team_id=\d*"[^>]*>([^<]+)<\/a>/.exec(blocco);
   const squadra = nomeM ? testo(nomeM[1] ?? "") : "";
   if (!squadra) return null;
 
   const titolari: GiocatoreFormazione[] = [];
   const panchina: GiocatoreFormazione[] = [];
   const staff: StaffFormazione[] = [];
-  let sezione: "titolari" | "panchina" | "staff" = "titolari";
+  let parte: "titolari" | "panchina" | "staff" = "titolari";
   for (const voce of blocco.match(/<li class="list-group-item[\s\S]*?<\/li>/gi) ?? []) {
-    if (/A DISPOSIZIONE/.test(voce)) {
-      sezione = "panchina";
+    if (/<strong>\s*A DISPOSIZIONE\s*<\/strong>/.test(voce)) {
+      parte = "panchina";
       continue;
     }
-    if (/STAFF/.test(voce)) {
-      sezione = "staff";
+    if (/<strong>\s*STAFF\s*<\/strong>/.test(voce)) {
+      parte = "staff";
       continue;
     }
-    const nomePersonaM = /person_details\.php\?id=\d+">([^<]+)<\/a>/.exec(voce);
+    const nomePersonaM = /person\.php\?id=\d+">([\s\S]*?)<\/a>/.exec(voce);
     if (!nomePersonaM) continue;
-    const nome = testo(nomePersonaM[1] ?? "");
+    const nome = nomePersona(nomePersonaM[1] ?? "");
     const ruoloM = /<div class="small">([^<]*)<\/div>/.exec(voce);
     const ruolo = ruoloM ? testo(ruoloM[1] ?? "") : "";
-    if (sezione === "staff") {
+    if (parte === "staff") {
       staff.push({ nome, ruolo });
       continue;
     }
-    const numeroM = /shrink-8"[^>]*>(\d+)</.exec(voce);
+    const numeroM = /aria-label="Numero di maglia">(\d+)</.exec(voce);
     const giocatore = { numero: numeroM?.[1] ?? "", nome, ruolo };
-    (sezione === "titolari" ? titolari : panchina).push(giocatore);
+    (parte === "titolari" ? titolari : panchina).push(giocatore);
   }
   return { squadra, titolari, panchina, staff };
 }
 
 /**
- * Formazioni di entrambe le squadre da `match-players.php`. Il markup non distingue
- * esplicitamente casa/ospite, ma le racchiude in due blocchi separati dal commento
- * `<!-- SQUADRA OSPITE -->`; qui si riconosce la nostra tramite `isNostraSquadra()`
+ * Formazioni di entrambe le squadre dalla sezione `id="match-players"` di `game.php`. Il markup
+ * non distingue esplicitamente casa/ospite, ma le racchiude in due blocchi separati dal
+ * commento `<!-- SQUADRA OSPITE -->`; qui si riconosce la nostra tramite `isNostraSquadra()`
  * invece di assumere un ordine fisso.
  */
 export function parseFormazioni(
-  html: string,
+  pagina: string,
 ): { noi: FormazioneSquadra; avversario: FormazioneSquadra } | null {
+  const html = sezione(pagina, 'id="match-players"', 'id="match-map"');
   const idx = html.indexOf("SQUADRA OSPITE");
   if (idx === -1) return null;
   const primo = parseBloccoSquadraFormazione(html.slice(0, idx));
@@ -377,27 +430,31 @@ export function parseFormazioni(
       ? secondo
       : null;
   if (!noi) return null;
-  return { noi, avversario: noi === primo ? secondo : primo };
+  const avversario = noi === primo ? secondo : primo;
+  // Gara non ancora schierata: la pagina ha i due nomi ma nessun giocatore.
+  const vuota = (f: FormazioneSquadra) => f.titolari.length + f.panchina.length === 0;
+  if (vuota(noi) && vuota(avversario)) return null;
+  return { noi, avversario };
 }
 
 /**
- * Storico scontri diretti e probabilità di vittoria da `match-stats.php`. Il blocco di
+ * Storico scontri diretti e probabilità di vittoria dalla sezione `id="match-stats"` di
+ * `game.php`. Il blocco di
  * riepilogo (non la lista partita-per-partita nel modal, meno affidabile da interpretare)
  * riporta i numeri nell'ordine squadra-casa/squadra-ospite di *questa* gara: qui si
  * riconosce quale delle due siamo noi tramite `isNostraSquadra()`, come in
  * `parseFormazioni()`. Con "0 precedenti" il CSI omette del tutto le righe
  * vittorie/in-casa/fuori (restano a 0) ma la probabilità resta comunque presente.
  */
-export function parsePrecedenti(html: string): PrecedentiCsi | null {
+export function parsePrecedenti(pagina: string): PrecedentiCsi | null {
+  const html = sezione(pagina, 'id="match-stats"', 'id="match-overview"');
   const idxCasa = html.indexOf("Squadra casa");
   const idxOspite = html.indexOf("Squadra ospite");
   if (idxCasa === -1 || idxOspite === -1) return null;
-  const nomeCasaM = /team_details\.php\?team_id=\d+"[^>]*>([^<]+)<\/a>/.exec(
+  const nomeCasaM = /team\.php\?team_id=\d+"[^>]*>([^<]+)<\/a>/.exec(
     html.slice(idxCasa, idxOspite),
   );
-  const nomeOspiteM = /team_details\.php\?team_id=\d+"[^>]*>([^<]+)<\/a>/.exec(
-    html.slice(idxOspite),
-  );
+  const nomeOspiteM = /team\.php\?team_id=\d+"[^>]*>([^<]+)<\/a>/.exec(html.slice(idxOspite));
   const nomeCasa = nomeCasaM ? testo(nomeCasaM[1] ?? "") : "";
   const nomeOspite = nomeOspiteM ? testo(nomeOspiteM[1] ?? "") : "";
   const noiECasa = isNostraSquadra(nomeCasa);
@@ -435,5 +492,29 @@ export function parsePrecedenti(html: string): PrecedentiCsi | null {
     fuoriAvversario: numero(fuoriM, ospiteIndice),
     probabilitaNoi: (noiECasa ? probCasa : probOspite) ?? null,
     probabilitaAvversario: (noiECasa ? probOspite : probCasa) ?? null,
+  };
+}
+
+/**
+ * Completa i nomi oscurati dal portale con quelli della nostra rosa, abbinando il numero di
+ * maglia. Solo per la formazione della nostra squadra e solo se il numero identifica un solo
+ * giocatore: altrimenti il nome resta vuoto (si mostra `NOME_OSCURATO`). Va applicata
+ * nell'interfaccia, non nell'API pubblica: la rosa è visibile solo a chi ha fatto accesso.
+ */
+export function nomiDaRosa(
+  squadra: FormazioneSquadra,
+  rosa: ReadonlyArray<{ numero: number; nome: string; cognome: string }>,
+): FormazioneSquadra {
+  const completa = (g: GiocatoreFormazione): GiocatoreFormazione => {
+    if (g.nome) return g;
+    const candidati = rosa.filter((r) => String(r.numero) === g.numero);
+    const unico = candidati.length === 1 ? candidati[0] : undefined;
+    // Il portale scrive «Cognome Nome»: stesso ordine delle altre righe della lista.
+    return unico ? { ...g, nome: `${unico.cognome} ${unico.nome}`.trim() } : g;
+  };
+  return {
+    ...squadra,
+    titolari: squadra.titolari.map(completa),
+    panchina: squadra.panchina.map(completa),
   };
 }
